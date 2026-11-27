@@ -499,13 +499,17 @@ class SenserSession:
         code, data = self.senser.sendSenserPacket(0x40, payload)
         if code != 0:
             raise TransportError(f"CP ADJUST_READ failed on 0x{unit_key:08X} with code {code}")
-        if len(data) != expected_size:
+        if len(data) < expected_size:
             raise TransportError(
-                f"CP unit 0x{unit_key:08X} returned {len(data)} B (expected {expected_size} B)"
+                f"CP unit 0x{unit_key:08X} returned {len(data)} B (expected at least {expected_size} B)"
+            )
+        if len(data) > expected_size:
+            self.progress(
+                f"  [NOTE] CP unit 0x{unit_key:08X} returned {len(data)} B (expected {expected_size} B) — saving full payload."
             )
         # Consume optional trailing ZLP / short packet if present on 512-byte-multiple endpoints
         try:
-            if expected_size % 512 == 0:
+            if len(data) % 512 == 0:
                 self.drv.read(512)
         except Exception:
             pass

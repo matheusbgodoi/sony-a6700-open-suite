@@ -61,6 +61,9 @@ def resolve_libusb1_path() -> str | None:
     return None
 
 
+_FRESH_BACKEND_REFS: list = []
+
+
 def get_fresh_libusb_backend():
     """Return an uncached PyUSB libusb1 backend so newly enumerated PIDs are seen."""
     import usb.backend.libusb1 as libusb1
@@ -72,7 +75,9 @@ def get_fresh_libusb_backend():
     # Force a fresh libusb_context so Windows driver swaps / 0x0336 transitions are detected
     try:
         if getattr(libusb1, "_lib", None) is not None:
-            return libusb1._LibUSB(libusb1._lib)
+            fresh = libusb1._LibUSB(libusb1._lib)
+            _FRESH_BACKEND_REFS.append(fresh)
+            return fresh
     except Exception:
         pass
     return backend

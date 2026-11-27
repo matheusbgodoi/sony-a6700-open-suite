@@ -133,6 +133,9 @@ def execute_ram_steps(step_keys: list[str], log_dir: Path | None = None, progres
     reports: list[str] = []
 
     with SenserSession(progress=progress) as session:
+        cleaned = session.clean_jiritsu_workspace()
+        if cleaned:
+            progress(f"[CLEAN] Cleared leftover /tmp/jiritsu files: {cleaned}")
         for idx, (key, title, blob) in enumerate(prepared, start=1):
             progress(f"\n=== [{idx}/{len(prepared)}] {title} ===")
             report_text = session.run_ram_module(blob)
