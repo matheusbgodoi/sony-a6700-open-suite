@@ -1,0 +1,43 @@
+# Python & Build Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+.venv_*/
+venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+test-results.xml
+
+# STRICT CAMERA PRIVACY & BACKUP GUARDRAILS (NEVER COMMIT!)
+backups/
+camera_backups/
+camera_private/
+logs/
+*.a6700backup
+*.bin
+*.part
+*.dat
+*.DAT
+*.bak
+*.BAK
+*DEFDET*
+*BACKUP*
+*KIKILOG*
+*.result
+*.raw
+*.ARW
+*.MP4
+*.MOV
+inspect*.json
+device-state/
+.data/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
