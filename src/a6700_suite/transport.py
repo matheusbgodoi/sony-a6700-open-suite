@@ -12,7 +12,6 @@ import hashlib
 import struct
 import sys
 import time
-from pathlib import Path
 
 from .safety import (
     A6700_PID_MSC,
@@ -75,6 +74,24 @@ def _load_pmca_with_fresh_libusb():
     return pmca_libusb, MscDevice, GenericUsbDriver, MscBbbDriver, SonySenserAuthDevice, SonySenserDevice
 
 
+def _authenticate_senser_driver(auth_cls, drv, progress=print, *, stop_after: bool = False):
+    """Execute SonySenserAuthDevice start + challenge-response authentication (+ optional stop)."""
+    auth = auth_cls(drv)
+    try:
+        auth.start()
+    except Exception as exc:
+        # Already-started Service sessions may return a non-zero start acknowledgement before auth
+        progress(f"[USB] Note during Senser start handshake: {exc}")
+    auth.authenticate()
+    if stop_after:
+        try:
+            auth.stop()
+        except Exception as exc:
+            # Expected when MSC resets bus into 054C:0336 Service Mode
+            progress(f"[USB] Bus transition after Round-1 stop: {exc}")
+    return auth
+
+
 def _install_aligned_senser_io(senser_dev) -> None:
     """Install 1024-byte-aligned bulk reader/writer supporting responses up to 1 MiB."""
     drv = getattr(senser_dev, "driver", None)
@@ -86,7 +103,7 @@ def _install_aligned_senser_io(senser_dev) -> None:
     part_max = 0x100000
     pkt_align = 1024
 
-    def _send_senser_packet(pfunc: int, data: bytes, out_stream=None):
+    def _send_senser_packet(pfunc: int, data: bytes):
         rem = bytes(data)
         if not rem:
             header = struct.pack(hdr_fmt, 0, pfunc, senser_dev._sequence, 0, 0, 0, 0)
@@ -133,9 +150,6 @@ def _install_aligned_senser_io(senser_dev) -> None:
                 break
 
         senser_dev._sequence += 1
-        if out_stream is not None:
-            out_stream.write(out)
-            return response, None
         return response, bytes(out)
 
     senser_dev.sendSenserPacket = _send_senser_packet
@@ -153,18 +167,14 @@ def _set_usb_timeout(drv, timeout_ms: int = 25000) -> None:
 
 
 def trigger_round1_service_transition(progress=print) -> bool:
-    """Authenticate MSC (0x0E76) once so the camera re-enumerates into Service Mode (0x0336).
-
-    Used by the 1-click Windows driver installer so 0x0336 appears on the USB bus
-    and can receive its WinUSB driver automatically.
-    """
+    """Authenticate MSC (0x0E76) once so the camera re-enumerates into Service Mode (0x0336)."""
     present = list_sony_usb_devices()
     check_no_blocked_bionz_x([d["pid"] for d in present])
     if any(d["pid"] == A6700_PID_SERVICE for d in present):
         progress("[USB] Camera is already in Service Mode (054C:0336).")
         return True
 
-    pmca_libusb, MscDevice, GenericUsbDriver, MscBbbDriver, SonySenserAuthDevice, _ = (
+    pmca_libusb, _MscDevice, GenericUsbDriver, MscBbbDriver, SonySenserAuthDevice, _ = (
         _load_pmca_with_fresh_libusb()
     )
     msc_ctx = pmca_libusb.MscContext()
@@ -182,16 +192,7 @@ def trigger_round1_service_transition(progress=print) -> bool:
         )
 
     progress("[USB] Sending Round-1 Senser authentication to raise Service Mode (054C:0336)...")
-    auth = SonySenserAuthDevice(msc_drv)
-    try:
-        auth.start()
-    except Exception:
-        pass
-    auth.authenticate()
-    try:
-        auth.stop()
-    except Exception:
-        pass
+    _authenticate_senser_driver(SonySenserAuthDevice, msc_drv, progress=progress, stop_after=True)
     return True
 
 
@@ -205,7 +206,6 @@ class SenserSession:
         self.auth = None
         self.drv = None
         self.senser = None
-        self.healthy = True
         self._dump_elf: bytes | None = None
 
     def __enter__(self) -> "SenserSession":
@@ -239,12 +239,9 @@ class SenserSession:
         if svc_list:
             self.progress("[USB] Service identity (054C:0336) already active — authenticating...")
             self.drv = svc_list[0]
-            self.auth = SonySenserAuthDevice(self.drv)
-            try:
-                self.auth.start()
-            except Exception:
-                pass
-            self.auth.authenticate()
+            self.auth = _authenticate_senser_driver(
+                SonySenserAuthDevice, self.drv, progress=self.progress, stop_after=False
+            )
         else:
             msc_drv = None
             for drv in devs:
@@ -270,16 +267,9 @@ class SenserSession:
                 raise TransportError(f"No accessible Sony MSC or Service camera via libusb. {hint}")
 
             self.progress("[USB] Authenticating Round 1 (MSC -> Service Mode 054C:0336)...")
-            r1 = SonySenserAuthDevice(msc_drv)
-            try:
-                r1.start()
-            except Exception:
-                pass
-            r1.authenticate()
-            try:
-                r1.stop()
-            except Exception:
-                pass
+            _authenticate_senser_driver(
+                SonySenserAuthDevice, msc_drv, progress=self.progress, stop_after=True
+            )
 
             deadline = time.monotonic() + self.wait_seconds
             authenticated_r2 = False
@@ -289,13 +279,9 @@ class SenserSession:
                     if cand.getId()[1] != A6700_PID_SERVICE:
                         continue
                     try:
-                        r2 = SonySenserAuthDevice(cand)
-                        try:
-                            r2.start()
-                        except Exception:
-                            pass
-                        r2.authenticate()
-                        self.auth = r2
+                        self.auth = _authenticate_senser_driver(
+                            SonySenserAuthDevice, cand, progress=self.progress, stop_after=False
+                        )
                         self.drv = cand
                         authenticated_r2 = True
                         break
@@ -326,17 +312,17 @@ class SenserSession:
         if self.auth is not None:
             try:
                 self.auth.stop()
-            except Exception:
-                # Documented transition: STOP_SENSER may raise Pipe error as USB resets to 0E76/096F
-                pass
+            except Exception as stop_exc:
+                # Expected USB bus reset when leaving 054C:0336 back to 054C:0E76 / 054C:096F
+                self.progress(f"[USB] Service session closed (bus reset: {stop_exc})")
         if self.drv is not None:
             try:
                 import usb.util
                 raw_dev = getattr(getattr(self.drv, "backend", None), "dev", None) or getattr(self.drv, "dev", None)
                 if raw_dev is not None:
                     usb.util.dispose_resources(raw_dev)
-            except Exception:
-                pass
+            except Exception as disp_exc:
+                self.progress(f"[WARN] Could not dispose libusb handle cleanly: {disp_exc}")
         return False
 
     # ------------------------------------------------------------------
@@ -387,7 +373,10 @@ class SenserSession:
         self._jiritsu_cmd(CMD_REMOVE, b"\x00\xff", allow_missing=True)
         return self.jiritsu_read(name, allow_missing=True) is None
 
-    def clean_jiritsu_workspace(self, names: tuple[str, ...] = ("libJit.so", "stage.so", "rampatch.result", "tmmc.jit", "tmmc.dat")) -> list[str]:
+    def clean_jiritsu_workspace(
+        self,
+        names: tuple[str, ...] = ("libJit.so", "stage.so", "rampatch.result", "tmmc.jit", "tmmc.dat"),
+    ) -> list[str]:
         removed = []
         for fname in names:
             self.allowed_names.add(fname)
@@ -395,8 +384,8 @@ class SenserSession:
                 if self.jiritsu_read(fname, allow_missing=True) is not None:
                     self.jiritsu_remove(fname)
                     removed.append(fname)
-            except Exception:
-                continue
+            except Exception as exc:
+                self.progress(f"[WARN] Could not clean /tmp/jiritsu/{fname}: {exc}")
         return removed
 
     def run_ram_module(
@@ -434,7 +423,7 @@ class SenserSession:
                     if result_bytes:
                         break
                 except Exception:
-                    # Camera briefly transitions screen during dlopen(); retry read cleanly
+                    # Expected transient busy response while camera dynamic linker runs _init()
                     pass
                 time.sleep(poll_interval)
 
@@ -445,8 +434,8 @@ class SenserSession:
             for nm in (trigger_name, stage_name, result_name):
                 try:
                     self.jiritsu_remove(nm)
-                except Exception:
-                    pass
+                except Exception as clean_exc:
+                    self.progress(f"[WARN] Post-module cleanup warning for {nm}: {clean_exc}")
 
     # ------------------------------------------------------------------
     # 2. Read-Only NAND Partition / File Reader (dump_range.elf, O_RDONLY)
@@ -514,7 +503,7 @@ class SenserSession:
             raise TransportError(
                 f"CP unit 0x{unit_key:08X} returned {len(data)} B (expected {expected_size} B)"
             )
-        # Consume optional trailing ZLP / short packet if present on some endpoints
+        # Consume optional trailing ZLP / short packet if present on 512-byte-multiple endpoints
         try:
             if expected_size % 512 == 0:
                 self.drv.read(512)

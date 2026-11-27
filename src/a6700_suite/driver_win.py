@@ -1,15 +1,16 @@
-"""1-Click Windows WinUSB Driver Setup & Cleanup via bundled libwdi (wdi-simple.exe).
+"""1-Click Windows WinUSB Driver Setup & Restoration via bundled libwdi & pnputil.
 
 Installs Microsoft's inbox WinUSB driver onto:
   - 054C:0E76 (Sony A6700 - Storage / Mass Storage)
   - 054C:0336 (Sony A6700 - Service Mode, automatically raised via Round-1 auth)
 
-Requires Administrator privileges ONCE during installation. Afterwards, all
-read-only backups and RAM-only sessions run as an ordinary non-admin user!
+Requires Administrator privileges ONCE during installation (or restoration).
+Afterwards, all read-only backups and RAM-only sessions run as an ordinary non-admin user!
 """
 from __future__ import annotations
 
 import ctypes
+import re
 import subprocess
 import sys
 import time
@@ -96,7 +97,7 @@ def setup_windows_drivers(progress=print) -> int:
 
     if not is_windows_admin():
         progress("[ERROR] Windows driver installation requires Administrator privileges.")
-        progress("        Right-click `windows\\00_Setup_WinUSB_Driver.cmd` -> 'Run as administrator' (or double-click it to accept UAC).")
+        progress("        Double-click `windows\\00_Setup_WinUSB_Driver.cmd` and accept the UAC prompt.")
         return 1
 
     present = list_sony_usb_devices()
@@ -130,13 +131,12 @@ def setup_windows_drivers(progress=print) -> int:
     if any(d["pid"] == A6700_PID_SERVICE for d in present):
         _bind_winusb_to_pid(A6700_PID_SERVICE, work_dir, progress=progress)
         time.sleep(1.5)
-        # Cleanly exit Service Mode back to MSC
         try:
             from .transport import SenserSession
             with SenserSession(progress=progress):
                 pass
-        except Exception:
-            pass
+        except Exception as exc:
+            progress(f"[WARN] Post-driver Service Mode close note: {exc}")
     else:
         progress("[WARN] 054C:0336 did not appear yet; re-run this script if Service Mode asks for a driver later.")
 
@@ -145,5 +145,58 @@ def setup_windows_drivers(progress=print) -> int:
     progress("  Both 054C:0E76 (Storage) and 054C:0336 (Service) are ready.")
     progress("  You can now run Read-Only Backups and RAM-Only Mods")
     progress("  without needing Administrator privileges again!")
+    progress("============================================================")
+    return 0
+
+
+def restore_windows_drivers(progress=print) -> int:
+    """Uninstall custom WinUSB INF bindings for 054C:0E76 / 047D so Windows Explorer mounts SD cards again."""
+    if sys.platform != "win32":
+        progress("[INFO] macOS and Linux do not install persistent USB drivers — nothing to restore.")
+        return 0
+
+    if not is_windows_admin():
+        progress("[ERROR] Restoring default Windows USB Mass Storage requires Administrator privileges.")
+        progress("        Double-click `windows\\99_Restore_Normal_Windows_USB.cmd` and accept the UAC prompt.")
+        return 1
+
+    present = list_sony_usb_devices()
+    check_no_blocked_bionz_x([d["pid"] for d in present])
+
+    # Remove custom libwdi oem*.inf packages tied ONLY to Sony A6700 Storage (054C:0E76 / 047D)
+    # Note: Leaving 054C:0336 (Service Mode) bound to WinUSB is harmless because Windows has no inbox driver for 0336!
+    ps_script = (
+        "Get-WmiObject Win32_PnPSignedDriver | "
+        "Where-Object { $_.DeviceID -match 'VID_054C&PID_(0E76|047D)' -and $_.InfName -like 'oem*.inf' } | "
+        "Select-Object -ExpandProperty InfName -Unique"
+    )
+    completed = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    infs = [line.strip() for line in completed.stdout.splitlines() if re.fullmatch(r"oem\d+\.inf", line.strip(), re.I)]
+    if not infs:
+        progress("[INFO] No custom oem*.inf WinUSB package is currently bound to Sony Storage (054C:0E76).")
+    else:
+        for inf in infs:
+            progress(f"[RESTORE] Removing WinUSB package {inf} via pnputil...")
+            rm = subprocess.run(
+                ["pnputil", "/delete-driver", inf, "/uninstall", "/force"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if rm.returncode != 0:
+                progress(f"[WARN] pnputil note for {inf}: {rm.stdout.strip() or rm.stderr.strip()}")
+            else:
+                progress(f"[OK] Uninstalled {inf}.")
+
+    subprocess.run(["pnputil", "/scan-devices"], capture_output=True, text=True, timeout=30)
+    progress("\n============================================================")
+    progress("  NORMAL WINDOWS USB MASS STORAGE (USBSTOR) RESTORED!")
+    progress("  Unplug and reconnect USB-C (or cycle camera power) to see")
+    progress("  your SD card drive letter in Windows Explorer again.")
     progress("============================================================")
     return 0

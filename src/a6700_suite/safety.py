@@ -29,12 +29,13 @@ BIONZ_X_BLOCKED_PIDS: dict[int, str] = {
 
 MAX_JIRITSU_BLOB = 65536
 
-# Byte substrings that must NEVER appear inside a RAM-only Jiritsu .so payload
+# Byte substrings that must NEVER appear inside a RAM-only Jiritsu .so or dump payload
 FORBIDDEN_FLASH_PATHS: tuple[bytes, ...] = (
     b"/dev/nflash",
     b"/cp/cpapp",
     b"/setting/BACKUP",
     b"pilot_ap_flash",
+    b"flash_write",
 )
 
 # Forbidden flash-writer filenames that must NEVER exist inside this repository
@@ -63,6 +64,19 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def validate_backup_output_dir(output_dir: Path, root: Path | None = None) -> Path:
+    """Ensure camera backup destination resolves strictly OUTSIDE the Git repository."""
+    resolved_out = Path(output_dir).resolve()
+    resolved_repo = (root or repo_root()).resolve()
+    if resolved_out == resolved_repo or resolved_repo in resolved_out.parents:
+        raise SafetyError(
+            f"Backup destination {resolved_out} is inside the repository ({resolved_repo}). "
+            f"Choose a private directory outside Git (e.g. D:/Sony_a6700_Backups/run1) so "
+            f"sensor calibration (DEFDET.BIN) and NAND dumps can never be committed."
+        )
+    return resolved_out
+
+
 def check_no_blocked_bionz_x(present_pids: list[int] | set[int]) -> None:
     """Abort immediately if any known incompatible BIONZ X camera is on the USB bus."""
     for pid in sorted(set(present_pids)):
@@ -88,26 +102,20 @@ def verify_repo_zero_flash_tree(root: Path | None = None) -> list[str]:
     return found
 
 
-def verify_jiritsu_elf(path: Path, expected_sha256: str | None = None) -> dict:
-    """Validate a freestanding AArch64 Jiritsu RAM-only .so payload offline."""
-    if not path.is_file():
-        raise SafetyError(f"Missing RAM payload: {path}")
-    data = path.read_bytes()
-    if len(data) == 0 or len(data) >= MAX_JIRITSU_BLOB:
-        raise SafetyError(
-            f"{path.name}: size {len(data)} outside allowed Jiritsu range (1..{MAX_JIRITSU_BLOB - 1})"
-        )
-    if data[:4] != b"\x7fELF":
-        raise SafetyError(f"{path.name}: invalid ELF magic")
+def _parse_elf64_aarch64_dynamic(data: bytes, label: str, *, require_et_dyn: bool = True) -> tuple[int, int, int]:
+    """Validate 64-bit little-endian AArch64 ELF headers and return (e_type, dt_init, dt_needed)."""
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        raise SafetyError(f"{label}: invalid ELF magic")
 
     ei_class, ei_data = data[4], data[5]
     if ei_class != 2 or ei_data != 1:
-        raise SafetyError(f"{path.name}: expected 64-bit little-endian ELF")
+        raise SafetyError(f"{label}: expected 64-bit little-endian ELF")
 
     e_type, e_machine = struct.unpack_from("<HH", data, 16)
-    if e_type != 3 or e_machine != 183:
+    allowed_types = (3,) if require_et_dyn else (2, 3)
+    if e_type not in allowed_types or e_machine != 183:
         raise SafetyError(
-            f"{path.name}: expected ET_DYN(3)/EM_AARCH64(183), got type={e_type}/machine={e_machine}"
+            f"{label}: expected ELF type {allowed_types}/EM_AARCH64(183), got type={e_type}/machine={e_machine}"
         )
 
     e_phoff = struct.unpack_from("<Q", data, 32)[0]
@@ -119,20 +127,36 @@ def verify_jiritsu_elf(path: Path, expected_sha256: str | None = None) -> dict:
         )
         if p_type == 2:
             pt_dynamic = (p_off, p_fsz)
-    if pt_dynamic is None:
-        raise SafetyError(f"{path.name}: missing PT_DYNAMIC segment")
 
-    dyn_off, dyn_sz = pt_dynamic
     dt_init = 0
     dt_needed = 0
-    for off in range(dyn_off, dyn_off + dyn_sz, 16):
-        tag, val = struct.unpack_from("<qQ", data, off)
-        if tag == 0:
-            break
-        if tag == 12:
-            dt_init = val
-        elif tag == 1:
-            dt_needed += 1
+    if pt_dynamic is not None:
+        dyn_off, dyn_sz = pt_dynamic
+        for off in range(dyn_off, dyn_off + dyn_sz, 16):
+            tag, val = struct.unpack_from("<qQ", data, off)
+            if tag == 0:
+                break
+            if tag == 12:
+                dt_init = val
+            elif tag == 1:
+                dt_needed += 1
+    elif require_et_dyn:
+        raise SafetyError(f"{label}: missing PT_DYNAMIC segment")
+
+    return e_type, dt_init, dt_needed
+
+
+def verify_jiritsu_elf(path: Path, expected_sha256: str | None = None) -> dict:
+    """Validate a freestanding AArch64 Jiritsu RAM-only .so payload offline."""
+    if not path.is_file():
+        raise SafetyError(f"Missing RAM payload: {path}")
+    data = path.read_bytes()
+    if len(data) == 0 or len(data) >= MAX_JIRITSU_BLOB:
+        raise SafetyError(
+            f"{path.name}: size {len(data)} outside allowed Jiritsu range (1..{MAX_JIRITSU_BLOB - 1})"
+        )
+
+    _, dt_init, dt_needed = _parse_elf64_aarch64_dynamic(data, path.name, require_et_dyn=True)
     if dt_init == 0:
         raise SafetyError(f"{path.name}: missing DT_INIT entry point")
     if dt_needed != 0:
@@ -177,7 +201,7 @@ def verify_all_ram_payloads(payload_dir: Path | None = None) -> list[dict]:
 
 
 def verify_readonly_dump_elf(dump_native_dir: Path | None = None) -> tuple[bytes, dict]:
-    """Verify the O_RDONLY dump_range.elf payload against its pinned manifest."""
+    """Verify the O_RDONLY dump_range.elf payload against its pinned manifest and ELF64 rules."""
     folder = dump_native_dir or (vendor_dir() / "readonly_dump" / "native")
     manifest_path = folder / "dump_manifest.json"
     if not manifest_path.is_file():
@@ -187,20 +211,27 @@ def verify_readonly_dump_elf(dump_native_dir: Path | None = None) -> tuple[bytes
     if not elf_path.is_file():
         raise SafetyError(f"Missing read-only dump ELF: {elf_path}")
     data = elf_path.read_bytes()
+    if len(data) == 0 or len(data) >= MAX_JIRITSU_BLOB:
+        raise SafetyError(f"dump_range.elf size {len(data)} outside allowed <64 KiB bound")
     digest = sha256_bytes(data)
     if len(data) != int(manifest["bytes"]) or digest != manifest["sha256"].lower():
         raise SafetyError(
             f"dump_range.elf integrity mismatch (size={len(data)}, sha256={digest})"
         )
-    if data[:4] != b"\x7fELF":
-        raise SafetyError("dump_range.elf is not a valid ELF binary")
-    # Confirm pwrite64 syscall / flash_write markers are absent
-    if b"flash_write" in data:
-        raise SafetyError("Unexpected write marker inside dump_range.elf")
+    e_type, _, dt_needed = _parse_elf64_aarch64_dynamic(data, elf_path.name, require_et_dyn=False)
+    if dt_needed != 0:
+        raise SafetyError(f"dump_range.elf expected freestanding (DT_NEEDED=0, got {dt_needed})")
+    for forbidden in FORBIDDEN_FLASH_PATHS:
+        if forbidden in data:
+            raise SafetyError(
+                f"Unexpected forbidden marker {forbidden.decode('ascii', 'replace')!r} inside dump_range.elf"
+            )
     return data, {
         "file": elf_path.name,
         "bytes": len(data),
         "sha256": digest,
+        "elf_type": e_type,
+        "dt_needed": dt_needed,
     }
 
 

@@ -1,14 +1,13 @@
-"""Unified English CLI & Interactive Menu for `sony-a6700-open-suite`."""
+"""Unified English CLI & Entry Points for `sony-a6700-open-suite`."""
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 from . import __version__
 from .backup import run_full_readonly_backup
-from .driver_win import setup_windows_drivers
+from .driver_win import restore_windows_drivers, setup_windows_drivers
 from .hud import run_hud
 from .post import build_multi_aspect_command, build_remux_command, run_ffmpeg_action
 from .ram_runner import (
@@ -65,12 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="subcommand", required=True)
 
-    # 1. doctor / status
-    doc_p = sub.add_parser("doctor", help="Verify offline payload SHA-256s, zero-flash tree, and current USB status")
-    doc_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    # 1. doctor & status (aliases)
+    for name in ("doctor", "status"):
+        doc_p = sub.add_parser(name, help="Verify offline payload SHA-256s, zero-flash tree, and current USB status")
+        doc_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
 
-    # 2. driver-setup (Windows)
+    # 2. driver-setup & driver-restore (Windows)
     sub.add_parser("driver-setup", help="Install Microsoft WinUSB onto 054C:0E76 and 054C:0336 (Windows Admin once)")
+    sub.add_parser("driver-restore", help="Restore default Windows USB Mass Storage (USBSTOR) SD card drive access")
 
     # 3. backup (4-Layer Read-Only)
     bkp_p = sub.add_parser("backup", help="Run 4-Layer 100% Read-Only Camera Backup (SD + FW Check + 14 CP Units + 14 NAND Partitions)")
@@ -90,12 +91,14 @@ def build_parser() -> argparse.ArgumentParser:
     post_p.add_argument("input", type=Path, help="Source Open Gate .MP4 file")
     post_p.add_argument("--remux", type=Path, help="Output path for lossless 3:2 container remux")
     post_p.add_argument("--multi-crop-dir", type=Path, help="Output directory for 3:2 + 16:9 + 9:16 deliverables")
+    post_p.add_argument("--width", type=int, help="Override source video width (auto-detected via ffprobe or 3840)")
+    post_p.add_argument("--height", type=int, help="Override source video height (auto-detected via ffprobe or 2560)")
     post_p.add_argument("--fix-977", action="store_true", help="Apply 97.7%% Lanczos vertical height correction (for 5952x3876 clips)")
     post_p.add_argument("--prores", action="store_true", help="Encode multi-crop deliverables as Apple ProRes 422 HQ (.mov)")
 
     # 6. hud (Framing & S-Log3 Waveform Monitor)
     hud_p = sub.add_parser("hud", help="Open Gate 3:2 + 16:9 + 9:16 Framing Guides & 94-IRE S-Log3 Waveform HUD")
-    hud_p.add_argument("--source", help="UVC/HDMI camera index (e.g. 0) or video file path")
+    hud_p.add_argument("--source", help="UVC/HDMI camera index (e.g. 0), video file, or image/.ARW folder path")
     hud_p.add_argument("--demo", action="store_true", help="Run interactive synthetic 3:2 cinema test HUD")
     hud_p.add_argument("--save-frame", type=Path, help="Render a single HUD frame to PNG and exit (headless)")
 
@@ -106,10 +109,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.subcommand == "doctor":
+    if args.subcommand in ("doctor", "status"):
         return cmd_doctor(as_json=args.json)
     if args.subcommand == "driver-setup":
         return setup_windows_drivers()
+    if args.subcommand == "driver-restore":
+        return restore_windows_drivers()
     if args.subcommand == "backup":
         run_full_readonly_backup(args.output_dir, essential_only=args.essential_only)
         return 0
@@ -132,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd, _ = build_multi_aspect_command(
                 args.input,
                 args.multi_crop_dir,
+                width=args.width,
+                height=args.height,
                 fix_977_stretch=args.fix_977,
                 prores=args.prores,
             )

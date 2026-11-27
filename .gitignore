@@ -22,9 +22,14 @@ test-results.xml
 *.a6700backup
 *.bin
 *.BIN
+*.bin.json
 *.part
 *.dat
 *.DAT
+*.DTB
+*.BNP
+*.XML
+*.IND
 *.bak
 *.BAK
 *.result
@@ -35,6 +40,8 @@ test-results.xml
 inspect*.json
 FULL_BACKUP_MANIFEST.json
 cp_units_manifest.json
+backup_session.log
+*_report.txt
 
 # OS & Editor
 .DS_Store

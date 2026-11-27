@@ -28,9 +28,9 @@ Provide a single, auditable, 100% English open-source suite and comprehensive te
      - `opengate-shutter`: 4K 3:2 Open Gate (`3840x2560`) + Power-Off Anti-Dust Shutter Curtain (`a6700_shutter_ram.so`).
      - `cinema-fx2`: 4K 3:2 Open Gate + Cine EI v2.2 + FX2 FL2/FL3 Looks + Power-Off Shutter Curtain.
      - `cinema-fuji`: 4K 3:2 Open Gate + Cine EI v2.2 + 4 Hardware Fujifilm Film Sims + Power-Off Shutter Curtain.
-   - Support individual modules (`open-gate`, `shutter`, `cine-ei`, `fl23`, `fuji`, `exposure`, `ftp`, `restore-looks`, `probe`, `og-probe`, `clean`).
+   - Support individual modules (`open-gate`, `shutter`, `cine-ei`, `fl23`, `fuji`, `exposure`, `ftp`, `pro-pack`, `restore-looks`, `probe`, `og-probe`) and workspace cleanup (`ram --clean`).
 5. **Post-Production & Framing HUD (`post` / `hud`):**
-   - Provide FFmpeg container remuxing, 97.7% Lanczos vertical aspect-ratio correction, and single-pass `3:2 + 16:9 + 9:16` deliverable cropping.
-   - Provide an Open Gate Framing & 94-IRE S-Log3 Luma Waveform HUD (`hud`) supporting demo mode, image/RAW folders, video files, and UVC/HDMI capture cards without touching camera memory.
+   - Provide FFmpeg container remuxing, `ffprobe`/custom `--width`/`--height` resolution support, 97.7% Lanczos vertical aspect-ratio correction, and single-pass H.264 / Apple ProRes (`--prores`) `3:2 + 16:9 + 9:16` deliverable cropping.
+   - Provide an Open Gate Framing & 94-IRE S-Log3 Luma Waveform HUD (`hud`) supporting demo mode, headless PNG export (`--save-frame`), image/`.ARW` RAW folders, video files, and UVC/HDMI capture cards without touching camera memory.
 6. **Comprehensive English Documentation & Visuals (`README.md` + `docs/01`..`08` + `assets/`):**
    - Document all 16 Sony a6700 customizations in English—including deep translations and thermal/buffer/RTOS risk analyses for experimental `FireHydrant` & `Pilot` features (`1080p60 6K-Oversampling`, `6K30`, `Anamorphic De-Squeeze`, `Pilot Canvas`, `V30 Speed Bypass`)—complete with diagrams and screenshots.

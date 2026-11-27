@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from .safety import vendor_dir, verify_jiritsu_elf
+from .safety import SafetyError, validate_backup_output_dir, vendor_dir, verify_jiritsu_elf
 from .transport import DUMP_DEFAULT_CHUNK, SenserSession
 from .usb_probe import find_mounted_sony_sd_cards
 
@@ -61,6 +61,41 @@ CP_UNITS: dict[int, int] = {
 }
 
 
+def verify_fw200_probe_reports(ap_report: str, og_report: str) -> None:
+    """Fail-closed validation that live read-only probes matched Sony ILCE-6700 Firmware v2.00."""
+    if "A6700_PROBE_V1" not in ap_report or "MATCH=1" not in ap_report or "LOAD1_OK=1" not in ap_report:
+        raise SafetyError(
+            "Camera did NOT match Sony ILCE-6700 Firmware v2.00 (`MATCH=1` / `LOAD1_OK=1` missing in AP probe)! "
+            "Aborting cleanly with 0 writes."
+        )
+    if (
+        "A6700_OG_PROBE_V1" not in og_report
+        or "SENCORE_BIND" not in og_report
+        or "status=PROLOGUE_MISMATCH" in og_report
+    ):
+        raise SafetyError(
+            "Coprocessor / libsencore.so Firmware v2.00 identity check failed in OG probe! "
+            "Aborting cleanly with 0 writes."
+        )
+
+
+def prepare_part_file_offset(tmp_part: Path, total_sz: int, progress=print) -> tuple[int, "hashlib._Hash"]:
+    """Inspect an existing `.part` file, resetting to 0 if oversized/corrupt, and hash existing bytes."""
+    digest = hashlib.sha256()
+    if not tmp_part.is_file():
+        return 0, digest
+    done = tmp_part.stat().st_size
+    if done > total_sz:
+        progress(f"  [WARN] Oversized partial file {tmp_part.name} ({done:,} > {total_sz:,} B) — resetting from 0.")
+        tmp_part.unlink()
+        return 0, digest
+    if done > 0:
+        with tmp_part.open("rb") as fh:
+            for blk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(blk)
+    return done, digest
+
+
 def extract_nflasha2_calibration(nflasha2_bin: Path, out_dir: Path, progress=print) -> list[str]:
     """Run vendored nflasha2.py FAT12 extractor to unpack DEFDET.BIN, BACKUP.BIN, PSD.BIN."""
     extractor = vendor_dir() / "readonly_dump" / "nflasha2.py"
@@ -89,7 +124,7 @@ def run_full_readonly_backup(
     progress=print,
 ) -> dict:
     """Execute the complete 4-layer read-only camera backup into `output_dir`."""
-    out_root = Path(output_dir).resolve()
+    out_root = validate_backup_output_dir(output_dir)
     sd_dir = out_root / "01_SD_Card_Settings"
     probe_dir = out_root / "02_ReadOnly_FW200_Verification"
     cp_dir = out_root / "03_CP_NVRAM_Units"
@@ -145,23 +180,19 @@ def run_full_readonly_backup(
     nand_manifest: dict[str, dict] = {}
 
     with SenserSession(progress=_log) as session:
-        # Clean any stale Jiritsu temp files first
         cleaned = session.clean_jiritsu_workspace()
         if cleaned:
             _log(f"[CLEAN] Cleared leftover /tmp/jiritsu files: {cleaned}")
 
-        # Layer 2: Firmware v2.00 Read-Only Verification Probes
+        # Layer 2: Firmware v2.00 Read-Only Verification Probes (Fail-Closed!)
         _log("[Layer 2] Running AP-RAM & Firmware v2.00 Read-Only Identity Probe...")
         ap_report = session.run_ram_module(ap_probe_path.read_bytes())
         (probe_dir / "ap_probe_ro_report.txt").write_text(ap_report, encoding="utf-8")
-        if "MATCH=1" not in ap_report and "APPFW_SHA256_OK=1" not in ap_report and "ABORT" in ap_report:
-            raise RuntimeError(
-                f"Camera did not match Sony ILCE-6700 Firmware v2.00! Aborting cleanly (0 writes). Report:\n{ap_report}"
-            )
         _log("[Layer 2] Running CP-RAM & Sensor/Encoder Read-Only Probe...")
         og_report = session.run_ram_module(cp_probe_path.read_bytes())
         (probe_dir / "og_probe_ro_report.txt").write_text(og_report, encoding="utf-8")
-        _log("[Layer 2] Firmware v2.00 identity & stock preimage verified!")
+        verify_fw200_probe_reports(ap_report, og_report)
+        _log("[Layer 2] Firmware v2.00 identity & libsencore.so bindings verified!")
 
         # Layer 3: All 14 CP RAM NVRAM Units (ADJUST_READ 0x0040 only)
         _log("[Layer 3] Backing up 14 Coprocessor NVRAM units (ADJUST_READ 0x0603/0x0040)...")
@@ -190,37 +221,35 @@ def run_full_readonly_backup(
             try:
                 with SenserSession(progress=_log) as session:
                     session.clean_jiritsu_workspace(("tmmc.jit", "tmmc.dat"))
-                    remote = f"/dev/{part}"
-                    total_sz = session.readonly_stat(remote)
-                    _log(f"  [DUMP] {remote} ({total_sz:,} B = {total_sz / (1024 * 1024):.1f} MiB)")
-                    tmp_part = out_bin.with_suffix(".bin.part")
-                    digest = hashlib.sha256()
-                    done = tmp_part.stat().st_size if tmp_part.is_file() else 0
-                    if done > 0:
-                        with tmp_part.open("rb") as fh:
-                            for blk in iter(lambda: fh.read(1 << 20), b""):
-                                digest.update(blk)
-                        _log(f"  [RESUME] {part} from {done:,}/{total_sz:,} B")
+                    try:
+                        remote = f"/dev/{part}"
+                        total_sz = session.readonly_stat(remote)
+                        _log(f"  [DUMP] {remote} ({total_sz:,} B = {total_sz / (1024 * 1024):.1f} MiB)")
+                        tmp_part = out_bin.with_suffix(".bin.part")
+                        done, digest = prepare_part_file_offset(tmp_part, total_sz, progress=_log)
+                        if done > 0:
+                            _log(f"  [RESUME] {part} from {done:,}/{total_sz:,} B")
 
-                    t0 = time.monotonic()
-                    run_bytes = 0
-                    with tmp_part.open("ab") as fh:
-                        while done < total_sz:
-                            want = min(chunk_size, total_sz - done)
-                            chunk = session.readonly_read_range(remote, done, want)
-                            if not chunk:
-                                raise RuntimeError(f"Zero-byte read at {done} on {remote}")
-                            fh.write(chunk)
-                            digest.update(chunk)
-                            done += len(chunk)
-                            run_bytes += len(chunk)
-                            if (run_bytes // chunk_size) % 24 == 0 or done == total_sz:
-                                elapsed = max(0.001, time.monotonic() - t0)
-                                mb_s = (run_bytes / elapsed) / (1024 * 1024)
-                                _log(f"    {part}: {done:,}/{total_sz:,} B ({done * 100 / total_sz:.1f}%) @ {mb_s:.2f} MiB/s")
-                        fh.flush()
+                        t0 = time.monotonic()
+                        run_bytes = 0
+                        with tmp_part.open("ab") as fh:
+                            while done < total_sz:
+                                want = min(chunk_size, total_sz - done)
+                                chunk = session.readonly_read_range(remote, done, want)
+                                if not chunk:
+                                    raise RuntimeError(f"Zero-byte read at {done} on {remote}")
+                                fh.write(chunk)
+                                digest.update(chunk)
+                                done += len(chunk)
+                                run_bytes += len(chunk)
+                                if (run_bytes // chunk_size) % 24 == 0 or done == total_sz:
+                                    elapsed = max(0.001, time.monotonic() - t0)
+                                    mb_s = (run_bytes / elapsed) / (1024 * 1024)
+                                    _log(f"    {part}: {done:,}/{total_sz:,} B ({done * 100 / total_sz:.1f}%) @ {mb_s:.2f} MiB/s")
+                            fh.flush()
+                    finally:
+                        session.clean_jiritsu_workspace(("tmmc.jit", "tmmc.dat"))
 
-                    session.clean_jiritsu_workspace(("tmmc.jit", "tmmc.dat"))
                     tmp_part.replace(out_bin)
                     sha = digest.hexdigest()
                     meta = {
@@ -238,6 +267,8 @@ def run_full_readonly_backup(
                         extract_nflasha2_calibration(out_bin, cal_dir, progress=_log)
                 time.sleep(1.0)
                 break
+            except SafetyError:
+                raise
             except Exception as exc:
                 _log(f"  [WARN] {part} attempt {attempt}/4 interrupted: {exc}")
                 if attempt == 4:

@@ -1,8 +1,8 @@
 """Zero-Camera-Write Open Gate 3:2 + 16:9 + 9:16 Framing & 94-IRE Waveform HUD.
 
-Works with HDMI/UVC capture cards (`--source 0`), video/image folders, or
-synthetic `--demo` mode (and headless PNG frame export `--save-frame`).
-Touches zero camera memory bytes.
+Works with HDMI/UVC capture cards (`--source 0`), video files, image / Sony `.ARW`
+folders (`--source ./stills_dir`), or synthetic `--demo` mode (plus headless PNG
+frame export `--save-frame`). Touches zero camera memory bytes.
 """
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from pathlib import Path
 import numpy as np
 
 SLOG3_CLIP_IRE = 94.0
+SUPPORTED_IMAGE_EXTS: frozenset[str] = frozenset({
+    ".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".arw", ".dng",
+})
 
 
 def center_crop_box(width: int, height: int, aspect: float) -> tuple[int, int, int, int]:
@@ -19,6 +22,61 @@ def center_crop_box(width: int, height: int, aspect: float) -> tuple[int, int, i
         return ((width - target_w) // 2, 0, target_w, height)
     target_h = round(width / aspect)
     return (0, (height - target_h) // 2, width, target_h)
+
+
+def list_folder_frames(folder: Path) -> list[Path]:
+    """Return sorted supported image and Sony `.ARW` RAW files inside `folder`."""
+    if not folder.is_dir():
+        return []
+    return sorted(
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in SUPPORTED_IMAGE_EXTS
+    )
+
+
+def _extract_largest_embedded_jpeg(raw_bytes: bytes) -> bytes | None:
+    """Extract the largest embedded JPEG preview stream (`FFD8..FFD9`) from a Sony `.ARW` file."""
+    best: bytes | None = None
+    pos = 0
+    while True:
+        soi = raw_bytes.find(b"\xff\xd8\xff", pos)
+        if soi < 0:
+            break
+        eoi = raw_bytes.find(b"\xff\xd9", soi + 4)
+        if eoi < 0:
+            break
+        cand = raw_bytes[soi : eoi + 2]
+        if best is None or len(cand) > len(best):
+            best = cand
+        pos = soi + 3
+    return best
+
+
+def load_image_or_raw_bgr(path: Path) -> np.ndarray:
+    """Load a standard image or Sony `.ARW` / `.DNG` file into an OpenCV BGR `uint8` array."""
+    import cv2
+
+    suffix = path.suffix.lower()
+    if suffix in (".arw", ".dng"):
+        try:
+            import rawpy  # type: ignore
+            with rawpy.imread(str(path)) as raw:
+                rgb = raw.postprocess(use_camera_wb=True, half_size=True, output_bps=8)
+                return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        except ImportError:
+            jpeg_blob = _extract_largest_embedded_jpeg(path.read_bytes())
+            if jpeg_blob is not None:
+                arr = np.frombuffer(jpeg_blob, dtype=np.uint8)
+                decoded = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if decoded is not None:
+                    return decoded
+            raise RuntimeError(f"Could not decode RAW preview from {path.name} (install optional `rawpy` for full demosaic).")
+
+    data = np.fromfile(str(path), dtype=np.uint8)
+    img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    if img is None:
+        raise RuntimeError(f"Could not decode image file: {path}")
+    return img
 
 
 def compute_luma_waveform(frame_bgr: np.ndarray, out_w: int = 280, out_h: int = 112) -> np.ndarray:
@@ -51,13 +109,11 @@ def generate_synthetic_3x2_scene(width: int = 1440, height: int = 960, phase: fl
     nx = xx / max(width - 1, 1)
     ny = yy / max(height - 1, 1)
 
-    # Rich dusk gradient + subtle radial cinema vignette + S-Log3 test ramp
     b = 38 + 95 * (1.0 - ny) + 35 * np.sin(2 * np.pi * (nx + phase))
     g = 32 + 78 * (1.0 - ny * 0.8) + 45 * nx
     r = 28 + 135 * np.exp(-((nx - 0.5) ** 2 + (ny - 0.46) ** 2) / 0.11)
 
     frame = np.stack([b, g, r], axis=-1)
-    # 10-step exposure grayscale ramp along bottom 9% for live waveform verification
     ramp_h = max(24, height // 12)
     step_idx = np.floor(nx * 10.0) / 9.0
     ramp_val = 18.0 + step_idx * 226.0
@@ -97,7 +153,6 @@ def render_hud_overlay(
         cv2.rectangle(canvas, (x, y), (x + cw - 1, y + ch - 1), (195, 135, 255), 2)
         cv2.putText(canvas, "9:16 REELS / SHORTS (1440x2560)", (x + 14, y + 92), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (195, 135, 255), 2, cv2.LINE_AA)
 
-    # Top-right status pill
     pill_w = min(w - 40, 760)
     overlay = canvas.copy()
     cv2.rectangle(overlay, (w - pill_w - 20, 16), (w - 20, 54), (16, 18, 24), -1)
@@ -128,7 +183,19 @@ def run_hud(source: str | None = None, demo: bool = False, save_frame: Path | No
     import cv2
 
     if save_frame is not None:
-        scene = generate_synthetic_3x2_scene(1440, 960)
+        if source is not None and Path(source).exists():
+            src_path = Path(source)
+            if src_path.is_dir():
+                frames = list_folder_frames(src_path)
+                if not frames:
+                    raise RuntimeError(f"No supported images or .ARW files found in folder: {src_path}")
+                scene = load_image_or_raw_bgr(frames[0])
+            elif src_path.suffix.lower() in SUPPORTED_IMAGE_EXTS:
+                scene = load_image_or_raw_bgr(src_path)
+            else:
+                scene = generate_synthetic_3x2_scene(1440, 960)
+        else:
+            scene = generate_synthetic_3x2_scene(1440, 960)
         rendered = render_hud_overlay(scene)
         save_frame.parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(save_frame), rendered)
@@ -158,6 +225,27 @@ def run_hud(source: str | None = None, demo: bool = False, save_frame: Path | No
             if key in (ord("w"), ord("W")):
                 show_wf = not show_wf
             t += 0.02
+        cv2.destroyAllWindows()
+        return 0
+
+    src_path = Path(source)
+    if src_path.is_dir() or (src_path.is_file() and src_path.suffix.lower() in SUPPORTED_IMAGE_EXTS):
+        files = list_folder_frames(src_path) if src_path.is_dir() else [src_path]
+        if not files:
+            raise RuntimeError(f"No supported images or .ARW files found in {src_path}")
+        idx = 0
+        print(f"[HUD] Browsing {len(files)} image/RAW frame(s) (`N`/`P` next/prev, `Q` quit)...")
+        while True:
+            frame = load_image_or_raw_bgr(files[idx])
+            out = render_hud_overlay(frame, label=f"FRAME {idx + 1}/{len(files)}: {files[idx].name}")
+            cv2.imshow("Sony a6700 Open Suite — Image / .ARW Folder HUD", out)
+            key = cv2.waitKey(0) & 0xFF
+            if key in (ord("q"), ord("Q"), 27):
+                break
+            if key in (ord("n"), ord("N"), ord(" ")):
+                idx = (idx + 1) % len(files)
+            elif key in (ord("p"), ord("P")):
+                idx = (idx - 1) % len(files)
         cv2.destroyAllWindows()
         return 0
 

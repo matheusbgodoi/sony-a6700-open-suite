@@ -161,6 +161,7 @@ Once `ZERO-FLASH RAM SESSION APPLIED SUCCESSFULLY!` appears:
 | **[05 — Windows, macOS (Apple Silicon M1–M5) & Android OTG Setup](docs/05-PLATFORM-SETUP-WIN-MAC-ANDROID.md)** | Step-by-step setup, restoring normal Windows Explorer `USBSTOR` SD card drive letters, macOS `sudo` handover, and pocket field injection from Android USB-C. |
 | **[06 — Experimental Video Mods & Impact Analysis (`FireHydrant` & `Pilot`)](docs/06-EXPERIMENTAL-VIDEO-MODS-AND-IMPACTS.md)** | Full English engineering reference for **1080p60 6K-Oversampling**, **6K30**, **2K Open Gate**, **Hardware Anamorphic De-Squeeze**, **Live View Waveforms**, and **V30 Speed Bypass**—plus why they carry thermal/buffer/CP risks. |
 | **[07 — Ecosystem Audit & Credits](docs/07-ECOSYSTEM-COMPARISON-AND-AUDIT.md)** | Side-by-side code review of all 8 Sony a6700 open-source projects, licenses, and contributors. |
+| **[08 — Pre-Flight Safety Checklist & Recovery Matrix](docs/08-SAFETY-CHECKLIST-AND-RECOVERY.md)** | 60-second pre-shoot checklist, clean factory revert steps (`Cine EI`, `restore-looks`, `99_Restore_Normal_Windows_USB.cmd`), and sunlight precautions. |
 
 ---
 

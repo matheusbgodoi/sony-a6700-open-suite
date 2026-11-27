@@ -3,13 +3,43 @@
 Provides:
   1. Lossless 3:2 MP4 container remux (with Gyroflow `rtmd` preservation warning).
   2. 97.7% vertical aspect-ratio correction for contributed `5952x3876` Open Gate clips.
-  3. Simultaneous single-pass `3:2 Master + 16:9 Horizontal + 9:16 Vertical` deliverables.
+  3. Simultaneous single-pass `3:2 Master + 16:9 Horizontal + 9:16 Vertical` deliverables
+     with automatic `ffprobe` dimension detection (or explicit `--width` / `--height`).
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
+
+
+def probe_video_dimensions(input_mp4: Path, ffprobe_bin: str = "ffprobe") -> tuple[int, int] | None:
+    """Inspect source video width x height via ffprobe when available."""
+    exe = shutil.which(ffprobe_bin)
+    if not exe or not input_mp4.is_file():
+        return None
+    try:
+        res = subprocess.run(
+            [
+                exe, "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "json",
+                str(input_mp4),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode != 0:
+            return None
+        streams = json.loads(res.stdout).get("streams", [])
+        if streams and streams[0].get("width") and streams[0].get("height"):
+            return int(streams[0]["width"]), int(streams[0]["height"])
+    except Exception:
+        return None
+    return None
 
 
 def compute_deliverable_crops(width: int = 3840, height: int = 2560, fix_977_stretch: bool = False) -> dict:
@@ -54,12 +84,18 @@ def build_multi_aspect_command(
     input_mp4: Path,
     out_dir: Path,
     *,
-    width: int = 3840,
-    height: int = 2560,
+    width: int | None = None,
+    height: int | None = None,
     fix_977_stretch: bool = False,
     prores: bool = False,
     ffmpeg_bin: str = "ffmpeg",
 ) -> tuple[list[str], dict[str, Path]]:
+    if width is None or height is None:
+        detected = probe_video_dimensions(input_mp4)
+        src_w, src_h = detected if detected is not None else (3840, 2560)
+        width = width or src_w
+        height = height or src_h
+
     crops = compute_deliverable_crops(width, height, fix_977_stretch=fix_977_stretch)
     mw, mh = crops["master_3x2"]
     hw, hh = crops["horizontal_16x9"]
