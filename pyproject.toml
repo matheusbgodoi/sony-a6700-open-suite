@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sony-a6700-open-suite"
+version = "1.0.0"
+description = "Unified Zero-Flash RAM-Only Customization, 4-Layer Read-Only NAND/NVRAM Backup, Framing HUD, and Complete Technical Reference Suite for the Sony Alpha 6700 (ILCE-6700, Firmware v2.00)."
+readme = "README.md"
+license = "GPL-3.0-only"
+requires-python = ">=3.10"
+authors = [
+  { name = "Matheus Godoi" }
+]
+dependencies = [
+  "pyusb>=1.2.1",
+  "pycryptodomex>=3.19.0",
+  "libusb-package>=1.0.26.2; platform_system == 'Windows' or platform_system == 'Darwin'",
+  "numpy>=1.26.0",
+  "Pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+hud = [
+  "opencv-python>=4.8.0",
+  "rawpy>=0.21.0",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+a6700-suite = "a6700_suite.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

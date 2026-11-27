@@ -12,29 +12,29 @@ build/
 .ruff_cache/
 test-results.xml
 
-# STRICT CAMERA PRIVACY & BACKUP GUARDRAILS (NEVER COMMIT!)
-backups/
-camera_backups/
-camera_private/
-logs/
+# STRICT CAMERA PRIVACY & BINARY BACKUP GUARDRAILS (NEVER COMMIT!)
+/backups/
+/camera_backups/
+/camera_private/
+/logs/
+/device-state/
+/.data/
 *.a6700backup
 *.bin
+*.BIN
 *.part
 *.dat
 *.DAT
 *.bak
 *.BAK
-*DEFDET*
-*BACKUP*
-*KIKILOG*
 *.result
 *.raw
 *.ARW
 *.MP4
 *.MOV
 inspect*.json
-device-state/
-.data/
+FULL_BACKUP_MANIFEST.json
+cp_units_manifest.json
 
 # OS & Editor
 .DS_Store

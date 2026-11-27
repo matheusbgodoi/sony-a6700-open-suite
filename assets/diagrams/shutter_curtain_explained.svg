@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="380" viewBox="0 0 1120 380" role="img" aria-labelledby="title desc">
+  <title id="title">What Shutter When Power Off does</title>
+  <desc id="desc">Schematic, not a photograph: while the camera is on, its shutter is open. After unlocking and enabling the native setting, normal power-off closes the curtain in front of the sensor.</desc>
+  <rect width="1120" height="380" rx="22" fill="#f5f6f2"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="40" y="48" font-size="24" fill="#214c3e">One native setting. Less sensor exposure during lens changes.</text>
+    <g transform="translate(40 78)">
+      <rect width="500" height="246" rx="16" fill="#e7ede6"/>
+      <text x="24" y="34" font-size="19" fill="#214c3e">CAMERA ON</text>
+      <rect x="128" y="62" width="244" height="143" rx="22" fill="#253c36"/>
+      <rect x="151" y="49" width="68" height="22" rx="7" fill="#253c36"/>
+      <circle cx="266" cy="134" r="62" fill="#9aaba2"/>
+      <circle cx="266" cy="134" r="53" fill="#102a23"/>
+      <rect x="229" y="108" width="74" height="52" rx="3" fill="#687f9b"/>
+      <rect x="234" y="113" width="64" height="42" fill="#8999b3"/>
+      <text x="250" y="230" text-anchor="middle" font-size="17" fill="#36574a">Shutter open · ready to take photos</text>
+    </g>
+    <g transform="translate(580 78)">
+      <rect width="500" height="246" rx="16" fill="#245444"/>
+      <text x="24" y="34" font-size="19" fill="#f0f5e9">CAMERA OFF · SETTING ON</text>
+      <rect x="128" y="62" width="244" height="143" rx="22" fill="#142e27"/>
+      <rect x="151" y="49" width="68" height="22" rx="7" fill="#142e27"/>
+      <circle cx="266" cy="134" r="62" fill="#9aaba2"/>
+      <circle cx="266" cy="134" r="53" fill="#102a23"/>
+      <rect x="229" y="108" width="74" height="52" rx="3" fill="#4a5853"/>
+      <path d="M229 116h74m-74 8h74m-74 8h74m-74 8h74m-74 8h74m-74 8h74" stroke="#172b24" stroke-width="2"/>
+      <text x="250" y="230" text-anchor="middle" font-size="17" fill="#e0ecdb">Shutter closed · sensor sits behind it</text>
+    </g>
+    <text x="560" y="354" text-anchor="middle" font-size="14" fill="#526d60">Illustration only. Unlock first, then enable Shutter When Power Off in the camera menu.</text>
+  </g>
+</svg>
