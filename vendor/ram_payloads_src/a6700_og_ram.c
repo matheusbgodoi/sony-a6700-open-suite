@@ -779,7 +779,8 @@ __attribute__((visibility("default"))) void _init(void) {
     {
         u8 *pD = cp_dma_read_span(CP_DRVPARAM_8C0, CP_DRVPARAM_LEN, 0, 0);
         if (!pD) pre_errs++;
-        else if (cp_check_sparse(pD, OG_DRV_8C0_OFFS, OG_DRV_8C0_OLD, OG_DRV_8C0_COUNT)) to_apply++;
+        else if (cp_check_sparse(pD, OG_DRV_8C0_OFFS, OG_DRV_8C0_OLD, OG_DRV_8C0_COUNT) ||
+                 cp_check_sparse(pD, OG_DRV_8C0_OFFS, OG_DRV_8C0_OLD_ALT, OG_DRV_8C0_COUNT)) to_apply++;
         else if (!cp_check_sparse(pD, OG_DRV_8C0_OFFS, OG_DRV_8C0_NEW, OG_DRV_8C0_COUNT)) {
             out_s("PRE_FAIL csdrvparam_0x8c0\n");
             pre_errs++;
@@ -787,7 +788,8 @@ __attribute__((visibility("default"))) void _init(void) {
 
         u8 *pP = cp_dma_read_span(CP_DRVPARAM_880, CP_DRVPARAM_LEN, 0, 0);
         if (!pP) pre_errs++;
-        else if (cp_check_sparse(pP, OG_DRV_880_OFFS, OG_DRV_880_OLD, OG_DRV_880_COUNT)) to_apply++;
+        else if (cp_check_sparse(pP, OG_DRV_880_OFFS, OG_DRV_880_OLD, OG_DRV_880_COUNT) ||
+                 cp_check_sparse(pP, OG_DRV_880_OFFS, OG_DRV_880_OLD_ALT, OG_DRV_880_COUNT)) to_apply++;
         else if (!cp_check_sparse(pP, OG_DRV_880_OFFS, OG_DRV_880_NEW, OG_DRV_880_COUNT)) {
             out_s("PRE_FAIL csdrvparam_0x880\n");
             pre_errs++;

@@ -65,8 +65,8 @@
     {
       "name": "a6700_og_ram",
       "file": "a6700_og_ram.so",
-      "size": 42184,
-      "sha256": "8014b06ac0ad26aa569925b2afcea65f99d68bb2f9b0047ced316d14779cd671"
+      "size": 40976,
+      "sha256": "bd09ad86c70f1a988763f2c12ea16901155bdd0bb503ad8df1e73be67fc5fb42"
     }
   ]
 }
