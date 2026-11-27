@@ -53,11 +53,16 @@ def _load_pinned_map() -> dict[str, str]:
 
 def print_operator_guidance(module_keys: list[str], reports: list[str], progress=print) -> None:
     combined = "\n".join(reports)
-    if "dmm_57f_already_divided" in combined or "sizetbl_guards_uninitialized" in combined:
+    if (
+        "dmm_57f_already_divided" in combined
+        or "sizetbl_guards_uninitialized" in combined
+        or "PRE_FAIL csdrvparam" in combined
+        or "RESULT=ABORT" in combined
+    ):
         progress(
-            "\n[HINT] Movie memory pools were already initialized before connecting USB.\n"
-            "       Fix: Power OFF -> remove battery for 10s -> reinsert -> set Still/Movie dial\n"
-            "       to PHOTO/STILLS -> power ON -> connect USB Mass Storage -> run again."
+            "\n[HINT] Camera memory/CP tables were not in cold-boot PHOTO/STILLS stock state (WBI2 hibernation).\n"
+            "       Fix: Unplug USB -> Power OFF -> REMOVE BATTERY FOR 10 SECONDS -> reinsert battery ->\n"
+            "       ensure Still/Movie dial is on PHOTO/STILLS -> power ON -> reconnect USB Mass Storage -> run again."
         )
         return
 
